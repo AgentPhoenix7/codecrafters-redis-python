@@ -2,13 +2,28 @@ import socket
 import threading
 
 from app.resp import encode_bulk_string, encode_simple_string, parse_command
-
-# Shared in-memory key-value store protected by a lock for thread safety.
-store: dict[bytes, bytes] = {}
-store_lock = threading.Lock()
+from app.store import MAX_TTL_MS, Store
 
 
-def handle_client(client_socket: socket.socket) -> None:
+def _parse_positive_int(raw: bytes) -> int | None:
+    """
+    Return a positive integer parsed from ASCII digits, or None if invalid.
+
+    Returns None on conversion failures (such as Python's int string-length
+    limit) or when the value exceeds MAX_TTL_MS.
+    """
+    if not raw or not raw.isascii() or not raw.isdigit():
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    if value <= 0 or value > MAX_TTL_MS:
+        return None
+    return value
+
+
+def handle_client(client_socket: socket.socket, store: Store) -> None:
     """
     Serve a single client connection, parsing and executing RESP commands.
 
@@ -52,22 +67,40 @@ def handle_client(client_socket: socket.socket) -> None:
                 elif cmd == b"ECHO" and len(parts) == 2:
                     client_socket.sendall(encode_bulk_string(parts[1]))
                 elif cmd == b"SET":
-                    if len(parts) != 3:
+                    if len(parts) == 3:
+                        key, value = parts[1], parts[2]
+                        ttl_ms = None
+                    elif len(parts) == 5:
+                        key, value = parts[1], parts[2]
+                        option = parts[3].upper()
+                        ttl = _parse_positive_int(parts[4])
+                        if ttl is None:
+                            client_socket.sendall(b"-ERR value is not an integer or out of range\r\n")
+                            continue
+
+                        if option == b"PX":
+                            ttl_ms = ttl
+                        elif option == b"EX":
+                            ttl_ms = ttl * 1000
+                        else:
+                            client_socket.sendall(b"-ERR syntax error\r\n")
+                            continue
+                    else:
                         client_socket.sendall(b"-ERR wrong number of arguments for 'set' command\r\n")
                         continue
-                    key, value = parts[1], parts[2]
-                    with store_lock:
-                        store[key] = value
+
+                    try:
+                        store.set(key, value, ttl_ms=ttl_ms)
+                    except ValueError:
+                        client_socket.sendall(b"-ERR value is not an integer or out of range\r\n")
+                        continue
                     client_socket.sendall(encode_simple_string(b"OK"))
                 elif cmd == b"GET":
                     if len(parts) != 2:
                         client_socket.sendall(b"-ERR wrong number of arguments for 'get' command\r\n")
                         continue
-                    key = parts[1]
-                    with store_lock:
-                        value = store.get(key)
-                    # Missing keys map to None, which encodes as a null bulk string ($-1\r\n).
-                    client_socket.sendall(encode_bulk_string(value))
+                    # Missing or expired keys return None, encoding as $-1\r\n.
+                    client_socket.sendall(encode_bulk_string(store.get(parts[1])))
                 else:
                     client_socket.sendall(b"-ERR unknown or malformed command\r\n")
 
@@ -77,11 +110,13 @@ def run_server(host: str = "localhost", port: int = 6379) -> None:
     Start the TCP server and spawn a thread for each accepted client connection.
 
     Uses reuse_port so the server can restart quickly on the same address.
+    Creates a fresh Store per server instance shared across its client threads.
     """
+    store = Store()
     with socket.create_server((host, port), reuse_port=True) as server_socket:
         while True:
             client_socket, _ = server_socket.accept()
-            threading.Thread(target=handle_client, args=(client_socket,)).start()
+            threading.Thread(target=handle_client, args=(client_socket, store)).start()
 
 
 def main() -> None:

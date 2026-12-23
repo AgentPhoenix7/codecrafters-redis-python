@@ -15,10 +15,19 @@ def encode_bulk_string(payload: bytes | None) -> bytes:
 
 
 def _parse_non_negative_int(raw: bytes) -> int:
-    """Validate that raw contains one or more ASCII digits (0-9) and convert to int."""
+    """
+    Validate that raw contains one or more ASCII digits (0-9) and convert to int.
+
+    Raises:
+        ValueError: If `raw` is not a valid ASCII non-negative integer or
+            exceeds Python's integer string-length limit.
+    """
     if not raw or not raw.isascii() or not raw.isdigit():
-        raise ValueError(f"Invalid length/count: {raw!r}")
-    return int(raw)
+        raise ValueError("Invalid length/count")
+    try:
+        return int(raw)
+    except ValueError as err:
+        raise ValueError("Length/count out of range") from err
 
 
 def parse_array_header(buffer: bytes) -> tuple[int, int] | None:
@@ -35,7 +44,7 @@ def parse_array_header(buffer: bytes) -> tuple[int, int] | None:
 
     header = buffer[:line_end]
     if not header.startswith(b"*"):
-        raise ValueError(f"Expected array header starting with '*', got {header!r}")
+        raise ValueError("Expected array header starting with '*'")
 
     item_count = _parse_non_negative_int(header[1:])
     first_item_offset = line_end + 2
@@ -56,7 +65,7 @@ def parse_bulk_string(buffer: bytes, offset: int = 0) -> tuple[bytes, int] | Non
 
     header = buffer[offset:line_end]
     if not header.startswith(b"$"):
-        raise ValueError(f"Expected bulk string header starting with '$', got {header!r}")
+        raise ValueError("Expected bulk string header starting with '$'")
 
     length = _parse_non_negative_int(header[1:])
     payload_start = line_end + 2
