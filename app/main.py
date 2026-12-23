@@ -26,6 +26,19 @@ def _parse_non_negative_int(raw: bytes) -> int | None:
         return None
 
 
+def _parse_int(raw: bytes) -> int | None:
+    """
+    Return a signed integer parsed from ASCII digits with an optional leading '-'.
+
+    Returns None if `raw` is malformed or fails conversion (such as Python's
+    int string-length limit).
+    """
+    if raw.startswith(b"-"):
+        magnitude = _parse_non_negative_int(raw[1:])
+        return None if magnitude is None else -magnitude
+    return _parse_non_negative_int(raw)
+
+
 def _parse_positive_int(raw: bytes) -> int | None:
     """
     Return a positive integer parsed from ASCII digits, or None if invalid.
@@ -136,8 +149,8 @@ def handle_client(client_socket: socket.socket, store: Store) -> None:
                     if len(parts) != 4:
                         client_socket.sendall(b"-ERR wrong number of arguments for 'lrange' command\r\n")
                         continue
-                    start = _parse_non_negative_int(parts[2])
-                    stop = _parse_non_negative_int(parts[3])
+                    start = _parse_int(parts[2])
+                    stop = _parse_int(parts[3])
                     if start is None or stop is None:
                         client_socket.sendall(b"-ERR value is not an integer or out of range\r\n")
                         continue

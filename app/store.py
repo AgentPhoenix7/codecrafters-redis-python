@@ -91,11 +91,13 @@ class Store:
 
     def lrange(self, key: bytes, start: int, stop: int) -> list[bytes]:
         """
-        Return elements from the list at `key` between inclusive non-negative indexes.
+        Return elements from the list at `key` between inclusive indexes.
 
-        Returns an empty list if `key` is missing, expired, `start > stop`, or
-        `start` is past the end of the list. `stop` values past the end are
-        clipped to the last element.
+        Negative indexes count backward from the end of the list (`-1` is the
+        last element). Normalized indexes below 0 are clamped to 0. Returns an
+        empty list if `key` is missing, expired, `start > stop`, or `start` is
+        past the end of the list. `stop` values past the end are clipped to the
+        last element.
 
         Raises:
             TypeError: If `key` exists and does not hold a list.
@@ -108,6 +110,12 @@ class Store:
             existing, _ = entry
             if not isinstance(existing, list):
                 raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
+
+            length = len(existing)
+            if start < 0:
+                start = max(0, length + start)
+            if stop < 0:
+                stop = max(0, length + stop)
 
             if start > stop:
                 return []
