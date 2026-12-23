@@ -145,6 +145,16 @@ def handle_client(client_socket: socket.socket, store: Store) -> None:
                         client_socket.sendall(f"-{err}\r\n".encode("ascii"))
                         continue
                     client_socket.sendall(encode_integer(length))
+                elif cmd == b"LPUSH":
+                    if len(parts) < 3:
+                        client_socket.sendall(b"-ERR wrong number of arguments for 'lpush' command\r\n")
+                        continue
+                    try:
+                        length = store.lpush(parts[1], *parts[2:])
+                    except TypeError as err:
+                        client_socket.sendall(f"-{err}\r\n".encode("ascii"))
+                        continue
+                    client_socket.sendall(encode_integer(length))
                 elif cmd == b"LRANGE":
                     if len(parts) != 4:
                         client_socket.sendall(b"-ERR wrong number of arguments for 'lrange' command\r\n")

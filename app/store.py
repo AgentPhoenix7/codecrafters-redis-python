@@ -89,6 +89,35 @@ class Store:
             existing.extend(values)
             return len(existing)
 
+    def lpush(self, key: bytes, value: bytes, *values: bytes) -> int:
+        """
+        Prepend one or more elements to the list at `key`, creating it if absent.
+
+        Elements are pushed left-to-right, so `lpush(key, a, b, c)` places `c` at
+        the front before `b`, then `a`, ahead of any existing elements.
+
+        Returns:
+            The length of the list after the push operation.
+
+        Raises:
+            TypeError: If `key` exists and does not hold a list.
+        """
+        prepended = [value, *values]
+        prepended.reverse()
+
+        with self._lock:
+            entry = self._get_live_entry(key)
+            if entry is None:
+                self._data[key] = (prepended, None)
+                return len(prepended)
+
+            existing, _ = entry
+            if not isinstance(existing, list):
+                raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
+
+            existing[:0] = prepended
+            return len(existing)
+
     def lrange(self, key: bytes, start: int, stop: int) -> list[bytes]:
         """
         Return elements from the list at `key` between inclusive indexes.
