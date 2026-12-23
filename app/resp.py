@@ -1,3 +1,8 @@
+def encode_integer(value: int) -> bytes:
+    """Encode an integer as a RESP integer (e.g., b':1\\r\\n')."""
+    return f":{value}\r\n".encode("ascii")
+
+
 def encode_simple_string(payload: bytes) -> bytes:
     """Encode a bytes payload as a RESP simple string (e.g., b'+OK\\r\\n')."""
     return b"+" + payload + b"\r\n"

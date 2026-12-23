@@ -10,10 +10,24 @@ class Store:
     """Thread-safe in-memory key-value store with optional monotonic expiries."""
 
     def __init__(self) -> None:
-        # Maps each key to (value, expires_at), where expires_at is a monotonic
-        # timestamp in seconds or None if the key has no expiry.
-        self._data: dict[bytes, tuple[bytes, float | None]] = {}
+        # Maps each key to (value, expires_at), where value is bytes (string)
+        # or list[bytes] (list), and expires_at is a monotonic timestamp in
+        # seconds or None if the key has no expiry.
+        self._data: dict[bytes, tuple[bytes | list[bytes], float | None]] = {}
         self._lock = threading.Lock()
+
+    def _get_live_entry(self, key: bytes) -> tuple[bytes | list[bytes], float | None] | None:
+        """Return the entry for `key`, deleting it first if it has expired."""
+        entry = self._data.get(key)
+        if entry is None:
+            return None
+
+        _, expires_at = entry
+        if expires_at is not None and time.monotonic() >= expires_at:
+            del self._data[key]
+            return None
+
+        return entry
 
     def set(self, key: bytes, value: bytes, ttl_ms: int | None = None) -> None:
         """
@@ -34,18 +48,42 @@ class Store:
 
     def get(self, key: bytes) -> bytes | None:
         """
-        Return the value for `key`, or None if it is missing or expired.
+        Return the string value for `key`, or None if it is missing or expired.
 
-        Expired keys are deleted lazily upon access.
+        Raises:
+            TypeError: If `key` holds a non-string value (e.g., a list).
         """
         with self._lock:
-            entry = self._data.get(key)
+            entry = self._get_live_entry(key)
             if entry is None:
                 return None
 
-            value, expires_at = entry
-            if expires_at is not None and time.monotonic() >= expires_at:
-                del self._data[key]
-                return None
+            value, _ = entry
+            if not isinstance(value, bytes):
+                raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
 
             return value
+
+    def rpush(self, key: bytes, *values: bytes) -> int:
+        """
+        Append one or more elements to the list at `key`, creating it if absent.
+
+        Returns:
+            The length of the list after the push operation.
+
+        Raises:
+            TypeError: If `key` exists and does not hold a list.
+        """
+        with self._lock:
+            entry = self._get_live_entry(key)
+            if entry is None:
+                items = list(values)
+                self._data[key] = (items, None)
+                return len(items)
+
+            existing, _ = entry
+            if not isinstance(existing, list):
+                raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
+
+            existing.extend(values)
+            return len(existing)

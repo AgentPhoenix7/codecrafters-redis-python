@@ -1,7 +1,12 @@
 import socket
 import threading
 
-from app.resp import encode_bulk_string, encode_simple_string, parse_command
+from app.resp import (
+    encode_bulk_string,
+    encode_integer,
+    encode_simple_string,
+    parse_command,
+)
 from app.store import MAX_TTL_MS, Store
 
 
@@ -99,8 +104,23 @@ def handle_client(client_socket: socket.socket, store: Store) -> None:
                     if len(parts) != 2:
                         client_socket.sendall(b"-ERR wrong number of arguments for 'get' command\r\n")
                         continue
+                    try:
+                        value = store.get(parts[1])
+                    except TypeError as err:
+                        client_socket.sendall(f"-{err}\r\n".encode("ascii"))
+                        continue
                     # Missing or expired keys return None, encoding as $-1\r\n.
-                    client_socket.sendall(encode_bulk_string(store.get(parts[1])))
+                    client_socket.sendall(encode_bulk_string(value))
+                elif cmd == b"RPUSH":
+                    if len(parts) < 3:
+                        client_socket.sendall(b"-ERR wrong number of arguments for 'rpush' command\r\n")
+                        continue
+                    try:
+                        length = store.rpush(parts[1], *parts[2:])
+                    except TypeError as err:
+                        client_socket.sendall(f"-{err}\r\n".encode("ascii"))
+                        continue
+                    client_socket.sendall(encode_integer(length))
                 else:
                     client_socket.sendall(b"-ERR unknown or malformed command\r\n")
 
