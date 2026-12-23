@@ -155,6 +155,16 @@ def handle_client(client_socket: socket.socket, store: Store) -> None:
                         client_socket.sendall(f"-{err}\r\n".encode("ascii"))
                         continue
                     client_socket.sendall(encode_integer(length))
+                elif cmd == b"LLEN":
+                    if len(parts) != 2:
+                        client_socket.sendall(b"-ERR wrong number of arguments for 'llen' command\r\n")
+                        continue
+                    try:
+                        length = store.llen(parts[1])
+                    except TypeError as err:
+                        client_socket.sendall(f"-{err}\r\n".encode("ascii"))
+                        continue
+                    client_socket.sendall(encode_integer(length))
                 elif cmd == b"LRANGE":
                     if len(parts) != 4:
                         client_socket.sendall(b"-ERR wrong number of arguments for 'lrange' command\r\n")

@@ -29,6 +29,25 @@ class Store:
 
         return entry
 
+    def _get_live_list(self, key: bytes) -> list[bytes] | None:
+        """
+        Return the live list stored at `key`, or None if missing or expired.
+
+        Caller must hold `self._lock`.
+
+        Raises:
+            TypeError: If `key` exists and does not hold a list.
+        """
+        entry = self._get_live_entry(key)
+        if entry is None:
+            return None
+
+        existing, _ = entry
+        if not isinstance(existing, list):
+            raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
+
+        return existing
+
     def set(self, key: bytes, value: bytes, ttl_ms: int | None = None) -> None:
         """
         Store `value` under `key`, replacing any existing value and expiry.
@@ -75,15 +94,11 @@ class Store:
             TypeError: If `key` exists and does not hold a list.
         """
         with self._lock:
-            entry = self._get_live_entry(key)
-            if entry is None:
+            existing = self._get_live_list(key)
+            if existing is None:
                 items = [value, *values]
                 self._data[key] = (items, None)
                 return len(items)
-
-            existing, _ = entry
-            if not isinstance(existing, list):
-                raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
 
             existing.append(value)
             existing.extend(values)
@@ -106,16 +121,26 @@ class Store:
         prepended.reverse()
 
         with self._lock:
-            entry = self._get_live_entry(key)
-            if entry is None:
+            existing = self._get_live_list(key)
+            if existing is None:
                 self._data[key] = (prepended, None)
                 return len(prepended)
 
-            existing, _ = entry
-            if not isinstance(existing, list):
-                raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
-
             existing[:0] = prepended
+            return len(existing)
+
+    def llen(self, key: bytes) -> int:
+        """
+        Return the length of the list at `key`, or 0 if it is missing or expired.
+
+        Raises:
+            TypeError: If `key` exists and does not hold a list.
+        """
+        with self._lock:
+            existing = self._get_live_list(key)
+            if existing is None:
+                return 0
+
             return len(existing)
 
     def lrange(self, key: bytes, start: int, stop: int) -> list[bytes]:
@@ -132,13 +157,9 @@ class Store:
             TypeError: If `key` exists and does not hold a list.
         """
         with self._lock:
-            entry = self._get_live_entry(key)
-            if entry is None:
+            existing = self._get_live_list(key)
+            if existing is None:
                 return []
-
-            existing, _ = entry
-            if not isinstance(existing, list):
-                raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
 
             length = len(existing)
             if start < 0:
