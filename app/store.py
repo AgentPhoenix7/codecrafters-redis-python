@@ -6,6 +6,13 @@ import time
 MAX_TTL_MS = 100 * 365 * 24 * 60 * 60 * 1000
 
 
+class WrongTypeError(Exception):
+    """Raised when an operation targets a key holding an incompatible value type."""
+
+    def __init__(self) -> None:
+        super().__init__("WRONGTYPE Operation against a key holding the wrong kind of value")
+
+
 class Store:
     """Thread-safe in-memory key-value store with optional monotonic expiries."""
 
@@ -36,7 +43,7 @@ class Store:
         Caller must hold `self._lock`.
 
         Raises:
-            TypeError: If `key` exists and does not hold a list.
+            WrongTypeError: If `key` exists and does not hold a list.
         """
         entry = self._get_live_entry(key)
         if entry is None:
@@ -44,7 +51,7 @@ class Store:
 
         existing, _ = entry
         if not isinstance(existing, list):
-            raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
+            raise WrongTypeError()
 
         return existing
 
@@ -70,7 +77,7 @@ class Store:
         Return the string value for `key`, or None if it is missing or expired.
 
         Raises:
-            TypeError: If `key` holds a non-string value (e.g., a list).
+            WrongTypeError: If `key` holds a non-string value (e.g., a list).
         """
         with self._lock:
             entry = self._get_live_entry(key)
@@ -79,7 +86,7 @@ class Store:
 
             value, _ = entry
             if not isinstance(value, bytes):
-                raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
+                raise WrongTypeError()
 
             return value
 
@@ -91,7 +98,7 @@ class Store:
             The length of the list after the push operation.
 
         Raises:
-            TypeError: If `key` exists and does not hold a list.
+            WrongTypeError: If `key` exists and does not hold a list.
         """
         with self._lock:
             existing = self._get_live_list(key)
@@ -115,7 +122,7 @@ class Store:
             The length of the list after the push operation.
 
         Raises:
-            TypeError: If `key` exists and does not hold a list.
+            WrongTypeError: If `key` exists and does not hold a list.
         """
         prepended = [value, *values]
         prepended.reverse()
@@ -129,12 +136,32 @@ class Store:
             existing[:0] = prepended
             return len(existing)
 
+    def lpop(self, key: bytes) -> bytes | None:
+        """
+        Remove and return the first element of the list at `key`.
+
+        Returns None if `key` is missing, expired, or holds an empty list.
+        Deletes `key` if removing the element leaves the list empty.
+
+        Raises:
+            WrongTypeError: If `key` exists and does not hold a list.
+        """
+        with self._lock:
+            existing = self._get_live_list(key)
+            if not existing:
+                return None
+
+            item = existing.pop(0)
+            if not existing:
+                del self._data[key]
+            return item
+
     def llen(self, key: bytes) -> int:
         """
         Return the length of the list at `key`, or 0 if it is missing or expired.
 
         Raises:
-            TypeError: If `key` exists and does not hold a list.
+            WrongTypeError: If `key` exists and does not hold a list.
         """
         with self._lock:
             existing = self._get_live_list(key)
@@ -154,7 +181,7 @@ class Store:
         last element.
 
         Raises:
-            TypeError: If `key` exists and does not hold a list.
+            WrongTypeError: If `key` exists and does not hold a list.
         """
         with self._lock:
             existing = self._get_live_list(key)
