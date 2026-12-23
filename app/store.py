@@ -88,3 +88,28 @@ class Store:
             existing.append(value)
             existing.extend(values)
             return len(existing)
+
+    def lrange(self, key: bytes, start: int, stop: int) -> list[bytes]:
+        """
+        Return elements from the list at `key` between inclusive non-negative indexes.
+
+        Returns an empty list if `key` is missing, expired, `start > stop`, or
+        `start` is past the end of the list. `stop` values past the end are
+        clipped to the last element.
+
+        Raises:
+            TypeError: If `key` exists and does not hold a list.
+        """
+        with self._lock:
+            entry = self._get_live_entry(key)
+            if entry is None:
+                return []
+
+            existing, _ = entry
+            if not isinstance(existing, list):
+                raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
+
+            if start > stop:
+                return []
+
+            return existing[start : stop + 1]

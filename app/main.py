@@ -2,12 +2,28 @@ import socket
 import threading
 
 from app.resp import (
+    encode_array,
     encode_bulk_string,
     encode_integer,
     encode_simple_string,
     parse_command,
 )
 from app.store import MAX_TTL_MS, Store
+
+
+def _parse_non_negative_int(raw: bytes) -> int | None:
+    """
+    Return a non-negative integer parsed from ASCII digits, or None if invalid.
+
+    Returns None on conversion failures (such as Python's int string-length
+    limit).
+    """
+    if not raw or not raw.isascii() or not raw.isdigit():
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
 
 
 def _parse_positive_int(raw: bytes) -> int | None:
@@ -17,13 +33,8 @@ def _parse_positive_int(raw: bytes) -> int | None:
     Returns None on conversion failures (such as Python's int string-length
     limit) or when the value exceeds MAX_TTL_MS.
     """
-    if not raw or not raw.isascii() or not raw.isdigit():
-        return None
-    try:
-        value = int(raw)
-    except ValueError:
-        return None
-    if value <= 0 or value > MAX_TTL_MS:
+    value = _parse_non_negative_int(raw)
+    if value is None or value <= 0 or value > MAX_TTL_MS:
         return None
     return value
 
@@ -121,6 +132,21 @@ def handle_client(client_socket: socket.socket, store: Store) -> None:
                         client_socket.sendall(f"-{err}\r\n".encode("ascii"))
                         continue
                     client_socket.sendall(encode_integer(length))
+                elif cmd == b"LRANGE":
+                    if len(parts) != 4:
+                        client_socket.sendall(b"-ERR wrong number of arguments for 'lrange' command\r\n")
+                        continue
+                    start = _parse_non_negative_int(parts[2])
+                    stop = _parse_non_negative_int(parts[3])
+                    if start is None or stop is None:
+                        client_socket.sendall(b"-ERR value is not an integer or out of range\r\n")
+                        continue
+                    try:
+                        items = store.lrange(parts[1], start, stop)
+                    except TypeError as err:
+                        client_socket.sendall(f"-{err}\r\n".encode("ascii"))
+                        continue
+                    client_socket.sendall(encode_array(items))
                 else:
                     client_socket.sendall(b"-ERR unknown or malformed command\r\n")
 

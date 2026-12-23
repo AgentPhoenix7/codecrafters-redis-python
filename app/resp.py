@@ -1,3 +1,6 @@
+from collections.abc import Sequence
+
+
 def encode_integer(value: int) -> bytes:
     """Encode an integer as a RESP integer (e.g., b':1\\r\\n')."""
     return f":{value}\r\n".encode("ascii")
@@ -17,6 +20,12 @@ def encode_bulk_string(payload: bytes | None) -> bytes:
     if payload is None:
         return b"$-1\r\n"
     return f"${len(payload)}\r\n".encode("ascii") + payload + b"\r\n"
+
+
+def encode_array(items: Sequence[bytes | None]) -> bytes:
+    """Encode a sequence of bulk strings as a RESP array (e.g., b'*2\\r\\n$1\\r\\na\\r\\n$2\\r\\nbc\\r\\n')."""
+    header = f"*{len(items)}\r\n".encode("ascii")
+    return header + b"".join(encode_bulk_string(item) for item in items)
 
 
 def _parse_non_negative_int(raw: bytes) -> int:
