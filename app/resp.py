@@ -22,8 +22,14 @@ def encode_bulk_string(payload: bytes | None) -> bytes:
     return f"${len(payload)}\r\n".encode("ascii") + payload + b"\r\n"
 
 
-def encode_array(items: Sequence[bytes | None]) -> bytes:
-    """Encode a sequence of bulk strings as a RESP array (e.g., b'*2\\r\\n$1\\r\\na\\r\\n$2\\r\\nbc\\r\\n')."""
+def encode_array(items: Sequence[bytes | None] | None) -> bytes:
+    """
+    Encode a sequence of bulk strings as a RESP array.
+
+    Returns the RESP null array (b'*-1\\r\\n') when `items` is None.
+    """
+    if items is None:
+        return b"*-1\r\n"
     header = f"*{len(items)}\r\n".encode("ascii")
     return header + b"".join(encode_bulk_string(item) for item in items)
 

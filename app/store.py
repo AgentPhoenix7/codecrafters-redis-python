@@ -1,5 +1,6 @@
 import threading
 import time
+from typing import overload
 
 # Cap relative expiries at 100 years in milliseconds to prevent float overflow
 # when computing monotonic deadlines.
@@ -136,25 +137,48 @@ class Store:
             existing[:0] = prepended
             return len(existing)
 
-    def lpop(self, key: bytes) -> bytes | None:
-        """
-        Remove and return the first element of the list at `key`.
+    @overload
+    def lpop(self, key: bytes, count: None = None) -> bytes | None: ...
 
-        Returns None if `key` is missing, expired, or holds an empty list.
-        Deletes `key` if removing the element leaves the list empty.
+    @overload
+    def lpop(self, key: bytes, count: int) -> list[bytes] | None: ...
+
+    def lpop(self, key: bytes, count: int | None = None) -> bytes | list[bytes] | None:
+        """
+        Remove and return one or more leading elements from the list at `key`.
+
+        Returns None if `key` is missing, expired, or holds an empty list. When
+        `count` is None, removes and returns the first element. When `count` is
+        an integer, removes and returns up to `count` elements as a list (an
+        empty list if `count == 0` on a non-empty list). Deletes `key` if
+        removing elements leaves the list empty.
 
         Raises:
+            ValueError: If `count` is negative.
             WrongTypeError: If `key` exists and does not hold a list.
         """
+        if count is not None and count < 0:
+            raise ValueError("Count must be non-negative")
+
         with self._lock:
             existing = self._get_live_list(key)
             if not existing:
                 return None
 
-            item = existing.pop(0)
+            if count is None:
+                item = existing.pop(0)
+                if not existing:
+                    del self._data[key]
+                return item
+
+            if count == 0:
+                return []
+
+            removed = existing[:count]
+            del existing[:count]
             if not existing:
                 del self._data[key]
-            return item
+            return removed
 
     def llen(self, key: bytes) -> int:
         """

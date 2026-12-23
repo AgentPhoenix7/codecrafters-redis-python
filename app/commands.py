@@ -123,14 +123,24 @@ def dispatch_command(parts: list[bytes], store: Store) -> bytes:
         return encode_integer(length)
 
     if cmd == b"LPOP":
-        if len(parts) != 2:
-            return b"-ERR wrong number of arguments for 'lpop' command\r\n"
-        try:
-            value = store.lpop(parts[1])
-        except WrongTypeError as err:
-            return f"-{err}\r\n".encode("ascii")
-        # Missing, expired, or empty lists return None, encoding as $-1\r\n.
-        return encode_bulk_string(value)
+        if len(parts) == 2:
+            try:
+                value = store.lpop(parts[1])
+            except WrongTypeError as err:
+                return f"-{err}\r\n".encode("ascii")
+            # Missing, expired, or empty lists return None, encoding as $-1\r\n.
+            return encode_bulk_string(value)
+        if len(parts) == 3:
+            count = _parse_non_negative_int(parts[2])
+            if count is None:
+                return b"-ERR value is not an integer or out of range\r\n"
+            try:
+                items = store.lpop(parts[1], count)
+            except WrongTypeError as err:
+                return f"-{err}\r\n".encode("ascii")
+            # Missing, expired, or empty lists return None, encoding as *-1\r\n.
+            return encode_array(items)
+        return b"-ERR wrong number of arguments for 'lpop' command\r\n"
 
     if cmd == b"LLEN":
         if len(parts) != 2:
