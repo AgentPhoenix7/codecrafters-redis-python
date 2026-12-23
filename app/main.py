@@ -1,95 +1,21 @@
 import socket
 import threading
 
+from app.resp import encode_bulk_string, encode_simple_string, parse_command
 
-def encode_bulk_string(payload: bytes) -> bytes:
-    """Encode a bytes payload as a RESP bulk string."""
-    return f"${len(payload)}\r\n".encode("ascii") + payload + b"\r\n"
-
-
-def _parse_non_negative_int(raw: bytes) -> int:
-    """Validate that raw contains one or more ASCII digits (0-9) and convert to int."""
-    if not raw or not raw.isascii() or not raw.isdigit():
-        raise ValueError(f"Invalid length/count: {raw!r}")
-    return int(raw)
+# Shared in-memory key-value store protected by a lock for thread safety.
+store: dict[bytes, bytes] = {}
+store_lock = threading.Lock()
 
 
-def parse_array_header(buffer: bytes) -> tuple[int, int] | None:
+def handle_client(client_socket: socket.socket) -> None:
     """
-    Parse the leading RESP array header (e.g., b'*2\\r\\n').
+    Serve a single client connection, parsing and executing RESP commands.
 
-    Returns:
-        (item_count, offset) where offset is the byte index where the first
-        item begins, or None if the header is incomplete.
+    Reads incoming bytes into a per-connection buffer so pipelined or
+    fragmented commands are handled cleanly. Closes the socket when the
+    client disconnects or sends a malformed RESP frame.
     """
-    line_end = buffer.find(b"\r\n")
-    if line_end == -1:
-        return None
-
-    header = buffer[:line_end]
-    if not header.startswith(b"*"):
-        raise ValueError(f"Expected array header starting with '*', got {header!r}")
-
-    item_count = _parse_non_negative_int(header[1:])
-    first_item_offset = line_end + 2
-    return item_count, first_item_offset
-
-
-def parse_bulk_string(buffer: bytes, offset: int = 0) -> tuple[bytes, int] | None:
-    """
-    Parse a single RESP bulk string starting at `offset` (e.g., b'$4\\r\\nECHO\\r\\n').
-
-    Returns:
-        (payload, next_offset) where next_offset is the byte index immediately
-        after the trailing \\r\\n, or None if the buffer is incomplete.
-    """
-    line_end = buffer.find(b"\r\n", offset)
-    if line_end == -1:
-        return None
-
-    header = buffer[offset:line_end]
-    if not header.startswith(b"$"):
-        raise ValueError(f"Expected bulk string header starting with '$', got {header!r}")
-
-    length = _parse_non_negative_int(header[1:])
-    payload_start = line_end + 2
-    payload_end = payload_start + length
-    frame_end = payload_end + 2  # trailing \r\n
-
-    if len(buffer) < frame_end:
-        return None
-
-    if buffer[payload_end:frame_end] != b"\r\n":
-        raise ValueError("Bulk string payload not terminated with '\\r\\n'")
-
-    return buffer[payload_start:payload_end], frame_end
-
-
-def parse_command(buffer: bytes) -> tuple[list[bytes], int] | None:
-    """
-    Parse one complete RESP array command from the start of `buffer`.
-
-    Returns:
-        (parts, consumed_bytes), or None if the buffer does not yet contain
-        a full command.
-    """
-    header = parse_array_header(buffer)
-    if header is None:
-        return None
-
-    item_count, offset = header
-    parts: list[bytes] = []
-    for _ in range(item_count):
-        item = parse_bulk_string(buffer, offset)
-        if item is None:
-            return None
-        payload, offset = item
-        parts.append(payload)
-
-    return parts, offset
-
-
-def handle_client(client_socket):
     buffer = b""
     with client_socket:
         while True:
@@ -118,25 +44,48 @@ def handle_client(client_socket):
                 cmd = parts[0].upper()
                 if cmd == b"PING":
                     if len(parts) == 1:
-                        client_socket.sendall(b"+PONG\r\n")
+                        client_socket.sendall(encode_simple_string(b"PONG"))
                     elif len(parts) == 2:
                         client_socket.sendall(encode_bulk_string(parts[1]))
                     else:
                         client_socket.sendall(b"-ERR wrong number of arguments for 'ping' command\r\n")
                 elif cmd == b"ECHO" and len(parts) == 2:
                     client_socket.sendall(encode_bulk_string(parts[1]))
+                elif cmd == b"SET":
+                    if len(parts) != 3:
+                        client_socket.sendall(b"-ERR wrong number of arguments for 'set' command\r\n")
+                        continue
+                    key, value = parts[1], parts[2]
+                    with store_lock:
+                        store[key] = value
+                    client_socket.sendall(encode_simple_string(b"OK"))
+                elif cmd == b"GET":
+                    if len(parts) != 2:
+                        client_socket.sendall(b"-ERR wrong number of arguments for 'get' command\r\n")
+                        continue
+                    key = parts[1]
+                    with store_lock:
+                        value = store.get(key)
+                    # Missing keys map to None, which encodes as a null bulk string ($-1\r\n).
+                    client_socket.sendall(encode_bulk_string(value))
                 else:
                     client_socket.sendall(b"-ERR unknown or malformed command\r\n")
 
 
-def run_server():
-    with socket.create_server(("localhost", 6379), reuse_port=True) as server_socket:
+def run_server(host: str = "localhost", port: int = 6379) -> None:
+    """
+    Start the TCP server and spawn a thread for each accepted client connection.
+
+    Uses reuse_port so the server can restart quickly on the same address.
+    """
+    with socket.create_server((host, port), reuse_port=True) as server_socket:
         while True:
             client_socket, _ = server_socket.accept()
             threading.Thread(target=handle_client, args=(client_socket,)).start()
 
 
-def main():
+def main() -> None:
+    """Entry point for running the Redis server."""
     run_server()
 
 
