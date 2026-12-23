@@ -64,7 +64,7 @@ class Store:
 
             return value
 
-    def rpush(self, key: bytes, *values: bytes) -> int:
+    def rpush(self, key: bytes, value: bytes, *values: bytes) -> int:
         """
         Append one or more elements to the list at `key`, creating it if absent.
 
@@ -77,7 +77,7 @@ class Store:
         with self._lock:
             entry = self._get_live_entry(key)
             if entry is None:
-                items = list(values)
+                items = [value, *values]
                 self._data[key] = (items, None)
                 return len(items)
 
@@ -85,5 +85,6 @@ class Store:
             if not isinstance(existing, list):
                 raise TypeError("WRONGTYPE Operation against a key holding the wrong kind of value")
 
+            existing.append(value)
             existing.extend(values)
             return len(existing)
